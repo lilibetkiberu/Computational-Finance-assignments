@@ -1,0 +1,124 @@
+---
+title: "Assignment 2 final"
+output:
+  word_document: default
+  html_document: default
+date: "2025-09-05"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+QUESTION 1
+
+```{r}
+S0   <- 100      # Initial stock price
+K    <- 100      # Strike price (E)
+r    <- 0.05     # Risk-free rate (5% p.a.)
+sigma<- 0.20     # Volatility (20% p.a.)
+Texp <- 0.5      # Maturity in years (6 months)
+
+# Monte Carlo controls
+M_vec   <- c(1e3, 5e3, 1e4, 5e4)   # Path counts to test
+N_steps <- 252 * Texp              # Steps for Euler scheme
+set.seed(123)
+
+# -------------------------------
+# Black–Scholes closed-form formula
+# -------------------------------
+bs_call <- function(S0, K, r, sigma, T){
+  d1 <- (log(S0/K) + (r + 0.5*sigma^2)*T) / (sigma*sqrt(T))
+  d2 <- d1 - sigma*sqrt(T)
+  C  <- S0*pnorm(d1) - K*exp(-r*T)*pnorm(d2)
+  return(C)
+}
+
+bs_price <- bs_call(S0, K, r, sigma, Texp)
+cat(sprintf("Black–Scholes call price: %.6f\n", bs_price))
+
+```
+
+```{r}
+sim_paths_euler <- function(S0, r, sigma, T, N, M){
+  dt <- T/N
+  S <- matrix(NA_real_, nrow = N+1, ncol = M)
+  S[1,] <- S0
+  for (t in 2:(N+1)){
+    Z <- rnorm(M)
+    S[t,] <- S[t-1,] * (1 + r*dt + sigma*sqrt(dt)*Z)
+  }
+  return(S)
+}
+
+# -------------------------------
+# (c) Explicit GBM simulator
+# -------------------------------
+sim_ST_explicit <- function(S0, r, sigma, T, M){
+  Z <- rnorm(M)
+  ST <- S0 * exp((r - 0.5*sigma^2)*T + sigma*sqrt(T)*Z)
+  return(ST)
+}
+
+# -------------------------------
+# Payoff + Pricing helpers
+# -------------------------------
+mc_price_from_ST <- function(ST, K, r, T){
+  payoff <- pmax(ST - K, 0)
+  exp(-r*T) * mean(payoff)
+}
+
+mc_se_from_ST <- function(ST, K, r, T){
+  payoff <- pmax(ST - K, 0)
+  disc_payoff <- exp(-r*T) * payoff
+  sd(disc_payoff)/sqrt(length(disc_payoff))
+}
+
+# -------------------------------
+# Run Euler and Explicit schemes
+# -------------------------------
+run_euler_once <- function(M){
+  paths <- sim_paths_euler(S0, r, sigma, Texp, N_steps, M)
+  ST    <- paths[nrow(paths),]
+  price <- mc_price_from_ST(ST, K, r, Texp)
+  se    <- mc_se_from_ST(ST, K, r, Texp)
+  c(price = price, se = se)
+}
+
+run_explicit_once <- function(M){
+  ST <- sim_ST_explicit(S0, r, sigma, Texp, M)
+  price <- mc_price_from_ST(ST, K, r, Texp)
+  se    <- mc_se_from_ST(ST, K, r, Texp)
+  c(price = price, se = se)
+}
+
+# -------------------------------
+# (b) Graphical comparison vs Black–Scholes
+# -------------------------------
+res <- lapply(M_vec, function(M){
+  eul   <- run_euler_once(M)
+  expl  <- run_explicit_once(M)
+  data.frame(M = M,
+             scheme = c("Euler", "Explicit"),
+             mc_price = c(eul["price"], expl["price"]),
+             mc_se    = c(eul["se"],    expl["se"]))
+})
+res <- do.call(rbind, res)
+print(res)
+
+res$lower <- res$mc_price - 1.96*res$mc_se
+res$upper <- res$mc_price + 1.96*res$mc_se
+
+plot(range(res$M), range(c(res$lower, res$upper, bs_price)),
+     xlab = "Number of paths (M)", ylab = "Call price", type = "n", log = "x")
+abline(h = bs_price, lty = 2)
+for (sch in unique(res$scheme)){
+  idx <- which(res$scheme == sch)
+  segments(x0 = res$M[idx], y0 = res$lower[idx], y1 = res$upper[idx])
+  points(res$M[idx], res$mc_price[idx], pch = ifelse(sch=="Euler", 16, 17))
+}
+legend("topright", legend = c("Black–Scholes","Euler MC","Explicit MC"),
+       lty = c(2, NA, NA), pch = c(NA,16,17), bty = "n")
+
+```
+
